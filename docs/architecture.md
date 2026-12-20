@@ -182,17 +182,17 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant S as scheduler
     M->>A: POST /v1/holds {buyer, 1000, expires_at}
-    A->>DB: lock buyer; available ≥ 1000; held_amount += 1000
+    A->>DB: lock buyer, available ≥ 1000, held_amount += 1000
     A-->>M: 201 Hold (pending)
     alt order delivered
         M->>A: POST /v1/holds/{id}/capture<br/>{amount 1000, seller +950, fee +50}
-        A->>DB: lock accounts; now() < expires_at
+        A->>DB: lock accounts, now() < expires_at
         A->>DB: transaction hold_capture: buyer −1000, seller +950, fee +50
-        A->>DB: held_amount −= remaining; status captured
+        A->>DB: held_amount −= remaining, status captured
         A-->>M: 201 Transaction
     else order cancelled
         M->>A: POST /v1/holds/{id}/void
-        A->>DB: held_amount −= remaining; status voided
+        A->>DB: held_amount −= remaining, status voided
     else nobody acts
         S->>DB: every 30 s: pending and expires_at < now() → expired
     end
