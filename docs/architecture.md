@@ -4,7 +4,7 @@ Ledger is a multi-tenant double-entry ledger API. Client applications (shops, ma
 
 - API contract: [`api/openapi.yaml`](../api/openapi.yaml)
 - Error codes: [`docs/errors.md`](errors.md) · Events: [`docs/events.md`](events.md)
-- Decisions: [`docs/decisions/`](decisions/)
+- Decisions: [`docs/decisions/`](decisions/) · Code structure and rules: [`docs/coding-guidelines.md`](coding-guidelines.md)
 - Full design (Russian): [`docs/superpowers/specs/2026-12-21-ledger-design.md`](superpowers/specs/2026-12-21-ledger-design.md)
 
 ## Components
