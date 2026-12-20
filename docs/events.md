@@ -11,11 +11,14 @@ The same JSON is the `GET /v1/events` item and the webhook request body:
   "id": "01940f5e-7c1a-7b3e-9d2f-1a2b3c4d5e6f",
   "type": "transaction.posted",
   "created_at": "2026-12-21T10:15:30.123456Z",
+  "request_id": "req-7f3a",
   "data": { "...": "the object after the change" }
 }
 ```
 
-`data` is the same representation the API returns for that object (`Account`, `Transaction` or `Hold` in `api/openapi.yaml`).
+`data` is the same representation the API returns for that object (`Account`, `Transaction` or `Hold` in `api/openapi.yaml`), produced by the same view class. `request_id` is the `X-Request-Id` of the request that caused the change (`null` for changes made by the scheduler), so a client can match a webhook to its own call.
+
+Services never write events directly: they record them on the unit of work, which writes them to `outbox` at commit ([coding guidelines](coding-guidelines.md#5-clean-code-rules)).
 
 ## Catalog
 
@@ -38,11 +41,13 @@ Balances are not events of their own: a client learns new balances from the entr
   "id": "01940f5e-7c1a-7b3e-9d2f-1a2b3c4d5e6f",
   "type": "transaction.posted",
   "created_at": "2026-12-21T10:15:30.123456Z",
+  "request_id": "req-7f3a",
   "data": {
     "id": "01940f5e-7b90-7c11-8a00-0f1e2d3c4b5a",
     "kind": "transfer",
     "reverses_id": null,
     "hold_id": null,
+    "created_by_key_id": "01940f40-1111-7000-8000-00000000abcd",
     "description": "Order #1042",
     "metadata": { "order_id": "1042" },
     "created_at": "2026-12-21T10:15:30.120001Z",

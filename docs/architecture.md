@@ -65,12 +65,14 @@ erDiagram
         bool allow_negative
         bigint posted_balance
         bigint held_amount
+        uuid created_by_key_id "audit, nullable"
     }
     transactions {
         uuid id PK
         text kind "transfer | hold_capture | reversal"
         uuid reverses_id "unique"
         uuid hold_id
+        uuid created_by_key_id "audit, nullable"
     }
     entries {
         bigserial id PK
@@ -100,6 +102,7 @@ erDiagram
         text event_type
         jsonb payload
         timestamptz published_at
+        text request_id "correlation"
     }
     webhook_endpoints {
         uuid id PK
@@ -144,10 +147,11 @@ sequenceDiagram
     A->>A: check currency and available balance
     A->>DB: INSERT transactions, entries
     A->>DB: UPDATE accounts SET posted_balance = posted_balance + delta
-    A->>DB: INSERT outbox (transaction.posted)
+    A->>A: uow.record(transaction.posted)
     A->>DB: UPDATE idempotency_keys SET response
-    A->>DB: COMMIT (deferred zero-sum trigger runs here)
-    A-->>C: 201 Transaction
+    A->>DB: uow.commit: INSERT outbox rows for recorded events, then COMMIT
+    Note over A,DB: the deferred zero-sum trigger runs at COMMIT
+    A-->>C: 201 Transaction + X-Request-Id
 ```
 
 On a business rejection (409, for example insufficient funds) the transaction rolls back. A short second transaction then stores the 409 under the same key, so a retry returns the same answer even if the balance changes later ([ADR 0004](decisions/0004-idempotency-semantics.md)).
