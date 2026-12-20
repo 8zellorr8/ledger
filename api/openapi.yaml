@@ -456,7 +456,7 @@ components:
     apiKey:
       type: http
       scheme: bearer
-      description: "`Authorization: Bearer lk_<prefix>_<secret>`. Created with `python -m ledger.cli create-api-key`."
+      description: "`Authorization: Bearer lk_<prefix>_<secret>`. Created with `python -m ledger create-api-key`."
 
   headers:
     IdempotentReplayed:

@@ -12,3 +12,4 @@ One file per decision: context, the options considered, the decision and its con
 | [0006](0006-outbox-and-rabbitmq.md) | Transactional outbox, RabbitMQ as transport only | Accepted |
 | [0007](0007-one-codebase-four-roles.md) | One codebase, four process roles | Accepted |
 | [0008](0008-rate-limit-fail-open.md) | Fixed-window rate limit that fails open | Accepted |
+| [0009](0009-layered-architecture.md) | Layered architecture with ports, repositories and unit of work | Accepted |

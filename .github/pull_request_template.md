@@ -12,6 +12,7 @@
 - [ ] `uv run mypy src tests`
 - [ ] `uv run pytest` (coverage ≥ 85%)
 - [ ] `api/openapi.yaml` and `docs/errors.md` / `docs/events.md` updated if the API changed
+- [ ] Follows [coding guidelines](../docs/coding-guidelines.md): layers, naming, no SQL outside repositories
 - [ ] ADR added if a decision changed
 
 ## Risks
