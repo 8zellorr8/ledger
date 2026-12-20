@@ -11,6 +11,10 @@ info:
     - Every POST requires an `Idempotency-Key` header.
     - Errors are RFC 9457 `application/problem+json`; codes are listed in `docs/errors.md`.
     - Objects of another tenant answer 404, never 403.
+    - Every response carries `X-Request-Id` (echoed from the request if it is 1-128 printable
+      ASCII characters, generated otherwise); events caused by the request carry it as `request_id`.
+    - Objects created through the API carry `created_by_key_id` (audit).
+    - Conventions: `docs/api-guidelines.md`.
     - From stage 4 every `/v1` operation may answer 429 (`TooManyRequests`), 600 requests/min per key.
 
     Stage that introduces each operation is given in `x-stage`.
@@ -459,6 +463,9 @@ components:
       description: "`Authorization: Bearer lk_<prefix>_<secret>`. Created with `python -m ledger create-api-key`."
 
   headers:
+    RequestId:
+      description: Correlation id of the request; also in server logs and event `request_id`.
+      schema: { type: string, minLength: 1, maxLength: 128 }
     IdempotentReplayed:
       description: Present with value `true` when the stored response of an earlier request is returned.
       schema: { type: string, enum: ["true"] }
@@ -589,7 +596,10 @@ components:
 
     Metadata:
       type: object
-      additionalProperties: true
+      description: Client's own labels, never interpreted. Flat string to string.
+      maxProperties: 50
+      propertyNames: { minLength: 1, maxLength: 40 }
+      additionalProperties: { type: string, maxLength: 500 }
       default: {}
 
     AccountCreate:
@@ -604,7 +614,7 @@ components:
 
     Account:
       type: object
-      required: [id, currency, external_ref, allow_negative, posted_balance, held_amount, available_balance, metadata, created_at]
+      required: [id, currency, external_ref, allow_negative, posted_balance, held_amount, available_balance, metadata, created_by_key_id, created_at]
       properties:
         id: { type: string, format: uuid }
         currency: { $ref: "#/components/schemas/Currency" }
@@ -614,6 +624,7 @@ components:
         held_amount: { type: integer }
         available_balance: { type: integer, description: posted_balance − held_amount }
         metadata: { $ref: "#/components/schemas/Metadata" }
+        created_by_key_id: { type: [string, "null"], format: uuid, description: API key that created it; null for CLI or system. }
         created_at: { type: string, format: date-time }
 
     EntryIn:
@@ -656,12 +667,13 @@ components:
 
     Transaction:
       type: object
-      required: [id, kind, reverses_id, description, metadata, created_at, entries]
+      required: [id, kind, reverses_id, description, metadata, created_by_key_id, created_at, entries]
       properties:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [transfer, hold_capture, reversal] }
         reverses_id: { type: [string, "null"], format: uuid }
         hold_id: { type: [string, "null"], format: uuid, description: Stage 2. }
+        created_by_key_id: { type: [string, "null"], format: uuid, description: API key that created it; null for CLI or system. }
         description: { type: [string, "null"] }
         metadata: { $ref: "#/components/schemas/Metadata" }
         created_at: { type: string, format: date-time }
@@ -702,7 +714,7 @@ components:
 
     Hold:
       type: object
-      required: [id, account_id, amount, captured_amount, currency, status, expires_at, created_at, updated_at]
+      required: [id, account_id, amount, captured_amount, currency, status, expires_at, created_by_key_id, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         account_id: { type: string, format: uuid }
@@ -712,6 +724,7 @@ components:
         status: { type: string, enum: [pending, captured, voided, expired] }
         expires_at: { type: string, format: date-time }
         transaction_id: { type: [string, "null"], format: uuid, description: Set when captured. }
+        created_by_key_id: { type: [string, "null"], format: uuid, description: API key that created it; null for CLI or system. }
         metadata: { $ref: "#/components/schemas/Metadata" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -729,12 +742,13 @@ components:
 
     Event:
       type: object
-      required: [id, type, created_at, data]
+      required: [id, type, created_at, request_id, data]
       description: Also the webhook request body. `data` is the object after the change; see docs/events.md.
       properties:
         id: { type: string, format: uuid }
         type: { $ref: "#/components/schemas/EventType" }
         created_at: { type: string, format: date-time }
+        request_id: { type: [string, "null"], description: X-Request-Id of the causing request; null for scheduler changes. }
         data:
           oneOf:
             - $ref: "#/components/schemas/Account"
@@ -754,12 +768,13 @@ components:
 
     WebhookEndpoint:
       type: object
-      required: [id, url, event_types, active, created_at]
+      required: [id, url, event_types, active, created_by_key_id, created_at]
       properties:
         id: { type: string, format: uuid }
         url: { type: string, format: uri }
         event_types: { type: array, items: { $ref: "#/components/schemas/EventType" } }
         active: { type: boolean }
+        created_by_key_id: { type: [string, "null"], format: uuid, description: API key that created it; null for CLI or system. }
         created_at: { type: string, format: date-time }
 
     WebhookEndpointCreated:

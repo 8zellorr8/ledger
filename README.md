@@ -34,7 +34,7 @@ Details, data model and sequence diagrams: [docs/architecture.md](docs/architect
 
 - [API contract (OpenAPI 3.1)](api/openapi.yaml)
 - [Error codes](docs/errors.md) · [Events and webhook contract](docs/events.md)
-- [Architecture decision records](docs/decisions/) · [Coding guidelines](docs/coding-guidelines.md)
+- [Architecture decision records](docs/decisions/) · [Coding guidelines](docs/coding-guidelines.md) · [API guidelines](docs/api-guidelines.md) · [Contributing](CONTRIBUTING.md)
 - [Design spec](docs/superpowers/specs/2026-12-21-ledger-design.md) and [stage 1 plan](docs/superpowers/plans/2026-12-21-stage-1-core.md) (Russian)
 
 ## Stack

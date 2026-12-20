@@ -176,8 +176,9 @@ Python 3.14 (через uv; `uuid.uuid7()` есть в стандартной б
 
 ## 10. Наблюдаемость
 
-- JSON-логи (stdlib logging), `request_id` в каждой строке и в заголовке ответа.
-- Метрики Prometheus: HTTP (счётчик, гистограмма задержки по маршруту), `ledger_transactions_total`, `ledger_outbox_lag_seconds`, `ledger_webhook_attempts_total{result}`, `ledger_webhook_dlq_total`, `ledger_reconciliation_mismatches`.
+- JSON-логи (stdlib logging), `request_id` в каждой строке, в заголовке ответа `X-Request-Id` и в событиях — **с этапа 1**.
+- Аудит: `created_by_key_id` у счетов, транзакций, холдов и эндпоинтов — **с этапа 1**.
+- Метрики Prometheus (этап 4): HTTP (счётчик, гистограмма задержки по маршруту), `ledger_transactions_total`, `ledger_outbox_lag_seconds`, `ledger_webhook_attempts_total{result}`, `ledger_webhook_dlq_total`, `ledger_reconciliation_mismatches`.
 - Grafana с одним заранее настроенным дашбордом (provisioning в репозитории).
 
 ## 11. Тестирование
@@ -203,7 +204,7 @@ Python 3.14 (через uv; `uuid.uuid7()` есть в стандартной б
 
 ## 13. Этапы
 
-1. **Ядро** — каркас, Compose, тенанты/ключи, счета, транзакции, реверс, идемпотентность, конкурентность, CI.
+1. **Ядро** — каркас, Compose, тенанты/ключи, счета, транзакции, реверс, идемпотентность, конкурентность, JSON-логи с request_id, аудит, CI.
 2. **Холды** — создание, capture, void, истечение (scheduler).
 3. **События и вебхуки** — outbox, relay, RabbitMQ, worker, повторы, DLQ, SSRF-защита.
 4. **Надёжность** — сверка, лимиты, метрики, Grafana.

@@ -1,6 +1,6 @@
 # Coding guidelines
 
-Binding rules for all code in this repository. Reviews check every change against them. Where a rule and the plan disagree, the rule wins unless the plan names the exception.
+Binding rules for all code in this repository. API shape is covered by [API guidelines](api-guidelines.md); the step-by-step for a new feature is in [CONTRIBUTING](../CONTRIBUTING.md). Reviews check every change against them. Where a rule and the plan disagree, the rule wins unless the plan names the exception.
 
 The goal is code a reviewer can read once and trust: each piece has one job, its name says what the job is, and the rules that protect money live in one place.
 
@@ -57,7 +57,9 @@ Use a pattern only for the problem it solves here. If a pattern would have one i
 | Service Layer | `services/` | One method per use case; orchestrates entities and repositories |
 | Command | the `operation` passed to `IdempotentExecutor.execute` | Idempotency wraps any write use case without knowing what it does |
 | DTO | `api/schemas.py` (input), `services/views.py` (output) | Validation at the edge; one output shape for both API responses and event `data` |
-| Domain Event | `domain/events.py`, written by services to the outbox | Changes announce themselves without services knowing about webhooks |
+| Domain Event + Unit of Work | `domain/events.py`; services call `uow.record(event, ctx=ctx)`, and `SqlAlchemyUnitOfWork.commit` writes every recorded event to the outbox in the same transaction | A change cannot commit without its event, and services never touch the outbox. A new feature adds an `EventType` and a `record` call, nothing else |
+| Request Context (parameter object) | `services/context.py: RequestContext(tenant_id, api_key_id, request_id)` | Every use case gets who is acting and the correlation id explicitly, with no hidden globals. The audit field `created_by_key_id` comes from it |
+| Test Data Builder | `tests/integration/builders.py`, `tests/unit/builders.py` | A test of a new feature states only what matters (`await a_wallet(tenant).with_balance(1000).create()`) |
 | Strategy (stage 2–3) | `Clock` Protocol, webhook retry policy | Time and backoff are swappable in tests |
 
 **Not used on purpose:**
@@ -118,9 +120,16 @@ Shared CRUD mechanics live in `TenantScopedRepository[RowT, EntityT]`:
 - Catch database exceptions only in repositories and translate them (`IntegrityError` on `uq_accounts_tenant_external_ref` → `BusinessRuleViolation("external_ref_taken")`).
 - No bare `except`, no `except Exception: pass`. Anything unexpected reaches the 500 handler and is logged with its traceback.
 
-**Transactions**
-- Only the owner of a unit of work commits: the idempotency executor for writes, the router for reads. Services and repositories never call `commit`.
+**Transactions and events**
+- Only the owner of a unit of work commits: the idempotency executor for writes. Reads open a unit of work and never commit. Services and repositories never call `commit`.
 - SQL lives only in `infrastructure/repositories/`.
+- Services announce changes with `uow.record(event, ctx=ctx)` and never call the outbox repository. A rolled-back unit of work drops its recorded events.
+
+**Context, audit and logging**
+- A use case's first parameter is `ctx: RequestContext`; the tenant comes from `ctx.tenant_id`, never from a separate argument. Repositories receive plain values (`tenant_id`, `created_by_key_id`), not the context.
+- Objects created through the API store `created_by_key_id = ctx.api_key_id`. The CLI and background jobs use `RequestContext.system(tenant_id)`, which sets `api_key_id = None`.
+- Log with `logger = logging.getLogger(__name__)` and structured fields (`logger.info("transaction posted", extra={"transaction_id": ...})`). Output is one JSON object per line with `request_id` added automatically.
+- Never log API keys, webhook secrets, `Authorization` headers or request bodies. No `print`.
 
 **Comments and docstrings**
 - Every public class and public method has a one-line docstring saying what it is for.
@@ -133,7 +142,11 @@ Shared CRUD mechanics live in `TenantScopedRepository[RowT, EntityT]`:
 - **Integration tests** (`tests/integration/`) go through the HTTP API against real PostgreSQL. No mocks of the database or of our own classes.
 - One behavior per test, named `test_<behavior>` (`test_insufficient_funds_writes_nothing`).
 - Arrange, Act, Assert, separated by blank lines.
-- Test data comes from small helpers (`tests/integration/helpers.py`), not copy-pasted request bodies.
+- Test data comes from builders, not copy-pasted request bodies:
+  - integration tests use `tests/integration/builders.py`, for example `await a_wallet(tenant).with_balance(1000).create()` or `await a_transfer(tenant).debit(a, 500).credit(b, 500).post()`;
+  - unit tests use `tests/unit/builders.py`, for example `an_account(posted_balance=100)`.
+  
+  A builder has defaults for everything, so a test only names what it checks.
 - Every bug fix starts with a failing test that reproduces it.
 
 ## 7. Enforced automatically
