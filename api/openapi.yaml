@@ -1,0 +1,820 @@
+openapi: 3.1.0
+info:
+  title: Ledger API
+  version: 0.1.0
+  summary: Multi-tenant double-entry ledger for client applications.
+  description: |
+    Contract-first specification. The running service must match it: a contract
+    test compares this file with the schema FastAPI generates.
+
+    - Money is an integer in minor units (tiyn, cent). Floats and strings are rejected.
+    - Every POST requires an `Idempotency-Key` header.
+    - Errors are RFC 9457 `application/problem+json`; codes are listed in `docs/errors.md`.
+    - Objects of another tenant answer 404, never 403.
+    - From stage 4 every `/v1` operation may answer 429 (`TooManyRequests`), 600 requests/min per key.
+
+    Stage that introduces each operation is given in `x-stage`.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8000
+    description: Local docker compose
+security:
+  - apiKey: []
+tags:
+  - name: accounts
+  - name: transactions
+  - name: holds
+  - name: webhooks
+  - name: events
+  - name: service
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: healthz
+      summary: Liveness probe
+      security: []
+      x-stage: 1
+      responses:
+        "200":
+          description: Process is alive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+
+  /readyz:
+    get:
+      tags: [service]
+      operationId: readyz
+      summary: Readiness probe (database reachable)
+      security: []
+      x-stage: 1
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "503":
+          description: Database unreachable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+
+  /v1/accounts:
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      summary: Create an account
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountCreate" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      summary: List accounts
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page, ordered by id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/accounts/{account_id}:
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      summary: Get an account with balances
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: Account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/accounts/{account_id}/entries:
+    get:
+      tags: [accounts]
+      operationId: listAccountEntries
+      summary: Entry history of an account
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EntryPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/transactions:
+    post:
+      tags: [transactions]
+      operationId: createTransaction
+      summary: Post a transaction of 2..100 entries
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransactionCreate" }
+      responses:
+        "201":
+          description: Posted.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/transactions/{transaction_id}:
+    get:
+      tags: [transactions]
+      operationId: getTransaction
+      summary: Get a transaction with its entries
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      responses:
+        "200":
+          description: Transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/transactions/{transaction_id}/reverse:
+    post:
+      tags: [transactions]
+      operationId: reverseTransaction
+      summary: Post the mirrored transaction
+      description: A transaction can be reversed once; a reversal cannot be reversed.
+      x-stage: 1
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReverseRequest" }
+      responses:
+        "201":
+          description: Reversal posted.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/holds:
+    post:
+      tags: [holds]
+      operationId: createHold
+      summary: Reserve money on an account
+      x-stage: 2
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HoldCreate" }
+      responses:
+        "201":
+          description: Hold created.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Hold" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/holds/{hold_id}:
+    get:
+      tags: [holds]
+      operationId: getHold
+      summary: Get a hold
+      x-stage: 2
+      parameters:
+        - $ref: "#/components/parameters/HoldId"
+      responses:
+        "200":
+          description: Hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Hold" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/holds/{hold_id}/capture:
+    post:
+      tags: [holds]
+      operationId: captureHold
+      summary: Capture all or part of a hold
+      description: |
+        Posts a `hold_capture` transaction: the held account is debited by `amount`
+        and `entries` credit the recipients (they must sum to `amount`). The hold
+        is closed; any remainder is released. Rejected with 409 after `expires_at`.
+      x-stage: 2
+      parameters:
+        - $ref: "#/components/parameters/HoldId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HoldCapture" }
+      responses:
+        "201":
+          description: Captured.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transaction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/holds/{hold_id}/void:
+    post:
+      tags: [holds]
+      operationId: voidHold
+      summary: Release a hold
+      x-stage: 2
+      parameters:
+        - $ref: "#/components/parameters/HoldId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Voided.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Hold" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/webhook-endpoints:
+    post:
+      tags: [webhooks]
+      operationId: createWebhookEndpoint
+      summary: Register a webhook endpoint
+      description: The signing secret is returned only in this response.
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEndpointCreate" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpointCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    get:
+      tags: [webhooks]
+      operationId: listWebhookEndpoints
+      summary: List webhook endpoints
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpointPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/webhook-endpoints/{endpoint_id}:
+    delete:
+      tags: [webhooks]
+      operationId: deleteWebhookEndpoint
+      summary: Deactivate a webhook endpoint
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+      responses:
+        "204":
+          description: Deactivated; pending deliveries to it are stopped.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/events:
+    get:
+      tags: [events]
+      operationId: listEvents
+      summary: Event feed of the tenant
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: type
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/EventType" }
+      responses:
+        "200":
+          description: One page, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/webhook-deliveries:
+    get:
+      tags: [webhooks]
+      operationId: listWebhookDeliveries
+      summary: Delivery attempts and their status
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/DeliveryStatus" }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDeliveryPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/webhook-deliveries/{delivery_id}/retry:
+    post:
+      tags: [webhooks]
+      operationId: retryWebhookDelivery
+      summary: Retry a dead delivery
+      description: Only `dead` deliveries; resets attempts. The scheduler picks it up within about 30 s.
+      x-stage: 3
+      parameters:
+        - $ref: "#/components/parameters/DeliveryId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: Scheduled.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDelivery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /metrics:
+    get:
+      tags: [service]
+      operationId: metrics
+      summary: Prometheus metrics
+      security: []
+      x-stage: 4
+      responses:
+        "200":
+          description: Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: "`Authorization: Bearer lk_<prefix>_<secret>`. Created with `python -m ledger.cli create-api-key`."
+
+  headers:
+    IdempotentReplayed:
+      description: Present with value `true` when the stored response of an earlier request is returned.
+      schema: { type: string, enum: ["true"] }
+    RetryAfter:
+      description: Seconds until the rate-limit window resets.
+      schema: { type: integer }
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 1-255 printable ASCII characters, unique per operation. Stored for 24 h.
+      schema: { type: string, minLength: 1, maxLength: 255, pattern: "^[\\x20-\\x7E]+$" }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: "`next_cursor` of the previous page."
+      schema: { type: string }
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TransactionId:
+      name: transaction_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    HoldId:
+      name: hold_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EndpointId:
+      name: endpoint_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeliveryId:
+      name: delivery_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: "Missing or malformed `Idempotency-Key` (`idempotency_key_required`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthorized:
+      description: "Missing, malformed, unknown or revoked API key (`unauthorized`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Object does not exist or belongs to another tenant.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: Business-rule rejection. Stored under the idempotency key and replayed.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unprocessable:
+      description: Request body or parameters invalid, or idempotency key reused with another body.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TooManyRequests:
+      description: "Rate limit exceeded (`rate_limited`, stage 4)."
+      headers:
+        Retry-After: { $ref: "#/components/headers/RetryAfter" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type: { type: string, examples: ["urn:ledger:insufficient_funds"] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: [string, "null"] }
+        errors:
+          type: array
+          description: Field errors, only for `validation_error`.
+          items:
+            type: object
+            properties:
+              loc: { type: array, items: { type: [string, integer] } }
+              msg: { type: string }
+              type: { type: string }
+
+    Currency:
+      type: string
+      pattern: "^[A-Z]{3}$"
+      examples: [KZT]
+
+    Amount:
+      type: integer
+      description: Signed minor units, non-zero, absolute value ≤ 10^15.
+      minimum: -1000000000000000
+      maximum: 1000000000000000
+      not: { const: 0 }
+
+    PositiveAmount:
+      type: integer
+      minimum: 1
+      maximum: 1000000000000000
+
+    Metadata:
+      type: object
+      additionalProperties: true
+      default: {}
+
+    AccountCreate:
+      type: object
+      additionalProperties: false
+      required: [currency]
+      properties:
+        currency: { $ref: "#/components/schemas/Currency" }
+        external_ref: { type: [string, "null"], maxLength: 255, description: Unique per tenant. }
+        allow_negative: { type: boolean, default: false }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+
+    Account:
+      type: object
+      required: [id, currency, external_ref, allow_negative, posted_balance, held_amount, available_balance, metadata, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        currency: { $ref: "#/components/schemas/Currency" }
+        external_ref: { type: [string, "null"] }
+        allow_negative: { type: boolean }
+        posted_balance: { type: integer }
+        held_amount: { type: integer }
+        available_balance: { type: integer, description: posted_balance − held_amount }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        created_at: { type: string, format: date-time }
+
+    EntryIn:
+      type: object
+      additionalProperties: false
+      required: [account_id, amount, currency]
+      properties:
+        account_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Amount" }
+        currency: { $ref: "#/components/schemas/Currency" }
+
+    Entry:
+      type: object
+      required: [id, account_id, amount, currency]
+      properties:
+        id: { type: integer }
+        account_id: { type: string, format: uuid }
+        amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+
+    TransactionCreate:
+      type: object
+      additionalProperties: false
+      required: [entries]
+      description: Entries must sum to zero per currency; each account appears once.
+      properties:
+        entries:
+          type: array
+          minItems: 2
+          maxItems: 100
+          items: { $ref: "#/components/schemas/EntryIn" }
+        description: { type: [string, "null"], maxLength: 500 }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+
+    ReverseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        description: { type: [string, "null"], maxLength: 500 }
+
+    Transaction:
+      type: object
+      required: [id, kind, reverses_id, description, metadata, created_at, entries]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [transfer, hold_capture, reversal] }
+        reverses_id: { type: [string, "null"], format: uuid }
+        hold_id: { type: [string, "null"], format: uuid, description: Stage 2. }
+        description: { type: [string, "null"] }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        created_at: { type: string, format: date-time }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/Entry" }
+
+    HoldCreate:
+      type: object
+      additionalProperties: false
+      required: [account_id, amount, currency]
+      properties:
+        account_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/PositiveAmount" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        expires_at:
+          type: string
+          format: date-time
+          description: In the future and at most 30 days ahead. Default now + 7 days.
+        metadata: { $ref: "#/components/schemas/Metadata" }
+
+    HoldCapture:
+      type: object
+      additionalProperties: false
+      required: [amount, entries]
+      properties:
+        amount:
+          allOf: [{ $ref: "#/components/schemas/PositiveAmount" }]
+          description: At most the hold amount.
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 99
+          description: Recipient credits (positive amounts), same currency, summing to `amount`.
+          items: { $ref: "#/components/schemas/EntryIn" }
+        description: { type: [string, "null"], maxLength: 500 }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+
+    Hold:
+      type: object
+      required: [id, account_id, amount, captured_amount, currency, status, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        amount: { type: integer }
+        captured_amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        status: { type: string, enum: [pending, captured, voided, expired] }
+        expires_at: { type: string, format: date-time }
+        transaction_id: { type: [string, "null"], format: uuid, description: Set when captured. }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    EventType:
+      type: string
+      enum:
+        - account.created
+        - transaction.posted
+        - transaction.reversed
+        - hold.created
+        - hold.captured
+        - hold.voided
+        - hold.expired
+
+    Event:
+      type: object
+      required: [id, type, created_at, data]
+      description: Also the webhook request body. `data` is the object after the change; see docs/events.md.
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/EventType" }
+        created_at: { type: string, format: date-time }
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/Account"
+            - $ref: "#/components/schemas/Transaction"
+            - $ref: "#/components/schemas/Hold"
+
+    WebhookEndpointCreate:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: { type: string, format: uri, maxLength: 2048, description: "https only (http allowed in dev); private addresses rejected." }
+        event_types:
+          type: array
+          description: Empty or omitted means all types.
+          items: { $ref: "#/components/schemas/EventType" }
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, event_types, active, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        event_types: { type: array, items: { $ref: "#/components/schemas/EventType" } }
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    WebhookEndpointCreated:
+      allOf:
+        - $ref: "#/components/schemas/WebhookEndpoint"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string, description: HMAC-SHA256 signing secret; shown once. }
+
+    DeliveryStatus:
+      type: string
+      enum: [pending, succeeded, dead]
+
+    WebhookDelivery:
+      type: object
+      required: [id, event_id, endpoint_id, status, attempts, last_status_code, last_error, next_attempt_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        endpoint_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        attempts: { type: integer }
+        last_status_code: { type: [integer, "null"] }
+        last_error: { type: [string, "null"] }
+        next_attempt_at: { type: [string, "null"], format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AccountPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        next_cursor: { type: [string, "null"] }
+    EntryPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Entry" } }
+        next_cursor: { type: [string, "null"] }
+    EventPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        next_cursor: { type: [string, "null"] }
+    WebhookEndpointPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/WebhookEndpoint" } }
+        next_cursor: { type: [string, "null"] }
+    WebhookDeliveryPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
+        next_cursor: { type: [string, "null"] }
