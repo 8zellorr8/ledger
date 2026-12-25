@@ -59,6 +59,8 @@ max-args = 5
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLR2004"]
+# Error class names are fixed by the spec (docs/errors.md); no Error suffix.
+"src/ledger/domain/errors.py" = ["N818"]
 
 [tool.importlinter]
 root_package = "ledger"
