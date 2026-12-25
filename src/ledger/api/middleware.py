@@ -16,6 +16,15 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 _VALID_REQUEST_ID: Final = re.compile(r"[\x20-\x7e]{1,128}")
 _MILLISECONDS: Final = 1000
 _access_logger = logging.getLogger("ledger.access")
+_error_logger = logging.getLogger("ledger.error")
+
+
+async def _plain_500(send: Send) -> None:
+    """Send a minimal 500; the problem+json handler replaces it in a later task."""
+    body = b"Internal Server Error"
+    headers = [(b"content-type", b"text/plain"), (b"content-length", str(len(body)).encode())]
+    await send({"type": "http.response.start", "status": 500, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
 
 
 class RequestIdMiddleware:
@@ -35,22 +44,29 @@ class RequestIdMiddleware:
         scope.setdefault("state", {})["request_id"] = request_id
         token = request_id_var.set(request_id)
         status = 500  # stays 500 if the app raises before sending a response
+        started_response = False
         started = time.perf_counter()
 
         async def send_with_id(message: Message) -> None:
-            nonlocal status
+            nonlocal status, started_response
             if message["type"] == "http.response.start":
                 status = message["status"]
+                started_response = True
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            # Answer here: ServerErrorMiddleware sits outside us and would omit the id header.
+            _error_logger.exception("unhandled exception")
+            if not started_response:
+                await _plain_500(send_with_id)
         finally:
             _access_logger.info(
                 "request handled",
                 extra={
-                    # explicit so the id survives formatting after the context var is reset
+                    # explicit: tests format the record after the request ends
                     "request_id": request_id,
                     "method": scope["method"],
                     "path": scope["path"],
