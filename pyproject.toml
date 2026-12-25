@@ -45,6 +45,8 @@ mypy_path = "src"
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+# Markdown in docs/ holds plan pseudo-code; ruff must not reformat it.
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM", "RET", "N", "C90", "PLR", "ARG"]
