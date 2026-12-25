@@ -4,6 +4,7 @@ import re
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from ledger.entrypoints.logging import JsonFormatter
 
@@ -43,3 +44,16 @@ async def test_access_log_line_is_json_with_request_id(
     assert line["status"] == 200
     assert line["request_id"] == response.headers[HEADER]
     assert "duration_ms" in line
+
+
+async def test_unhandled_exception_returns_500_with_request_id(app: FastAPI) -> None:
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/boom", headers={HEADER: "req-500"})
+
+    assert response.status_code == 500
+    assert response.headers[HEADER] == "req-500"
